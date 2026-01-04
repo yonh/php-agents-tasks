@@ -1,0 +1,120 @@
+#!/usr/bin/env php
+<?php
+
+require_once __DIR__ . '/../vendor/autoload.php';
+
+use App\Support\Env;
+use App\Core\TaskLedger;
+use App\Core\Executor;
+use App\Core\Orchestrator;
+use App\Agent\Planner;
+use App\Agent\DiagnosticAgent;
+
+Env::load();
+
+$command = $argv[1] ?? 'help';
+
+$storagePath = Env::get('STORAGE_PATH', 'storage/tasks.json');
+$ledger = new TaskLedger(__DIR__ . '/../' . $storagePath);
+
+switch ($command) {
+    case 'plan':
+        if (!isset($argv[2])) {
+            echo "Usage: task-runner plan \"<instruction>\"\n";
+            echo "Example: task-runner plan \"Translate all files in ./data to English\"\n";
+            exit(1);
+        }
+
+        $instruction = $argv[2];
+        echo "[CLI] Planning tasks for instruction: {$instruction}\n\n";
+
+        $planner = new Planner($ledger);
+        $result = $planner->plan($instruction);
+
+        echo "\n[CLI] Planning result:\n";
+        echo $result . "\n";
+        break;
+
+    case 'run':
+        $maxTasks = isset($argv[2]) && is_numeric($argv[2]) ? (int)$argv[2] : 0;
+
+        echo "[CLI] Starting task execution...\n";
+        if ($maxTasks > 0) {
+            echo "[CLI] Max tasks to process: {$maxTasks}\n";
+        }
+
+        $executor = new Executor();
+        $diagnosticAgent = new DiagnosticAgent($ledger);
+        $orchestrator = new Orchestrator($ledger, $executor, $diagnosticAgent);
+
+        $orchestrator->run($maxTasks);
+        break;
+
+    case 'list':
+        echo "[CLI] Task List:\n";
+        echo str_repeat("=", 80) . "\n";
+
+        $tasks = $ledger->loadAll();
+        if (empty($tasks)) {
+            echo "No tasks found.\n";
+        } else {
+            foreach ($tasks as $task) {
+                $statusIcon = match($task->status) {
+                    'pending' => '⏳',
+                    'running' => '▶️',
+                    'completed' => '✅',
+                    'failed' => '❌',
+                    'diagnostic_required' => '🔍',
+                    default => '❓'
+                };
+
+                echo sprintf(
+                    "%s [%s] %s (Type: %s, Priority: %d)\n",
+                    $statusIcon,
+                    $task->id,
+                    $task->status,
+                    $task->type,
+                    $task->priority
+                );
+
+                if ($task->parentId) {
+                    echo "   └─ Parent: {$task->parentId}\n";
+                }
+
+                if ($task->status === 'completed' && $task->result) {
+                    echo "   Result: " . json_encode($task->result, JSON_UNESCAPED_UNICODE) . "\n";
+                }
+
+                if ($task->status === 'failed' && $task->error) {
+                    echo "   Error: {$task->error['message']}\n";
+                }
+
+                echo "\n";
+            }
+        }
+        break;
+
+    case 'clear':
+        echo "[CLI] Clearing all tasks...\n";
+        file_put_contents(__DIR__ . '/../' . $storagePath, json_encode([]));
+        echo "[CLI] All tasks cleared.\n";
+        break;
+
+    case 'help':
+    default:
+        echo "Task Runner CLI\n";
+        echo str_repeat("=", 80) . "\n";
+        echo "Usage: task-runner <command> [options]\n\n";
+        echo "Commands:\n";
+        echo "  plan \"<instruction>\"  - Create tasks from natural language instruction\n";
+        echo "  run [max_tasks]       - Execute pending tasks (optionally limit count)\n";
+        echo "  list                  - List all tasks with their status\n";
+        echo "  clear                 - Clear all tasks from storage\n";
+        echo "  help                  - Show this help message\n\n";
+        echo "Examples:\n";
+        echo "  task-runner plan \"Translate all files in ./data to English\"\n";
+        echo "  task-runner run\n";
+        echo "  task-runner run 5\n";
+        echo "  task-runner list\n";
+        break;
+}

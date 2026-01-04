@@ -1,0 +1,7 @@
+/vendor/
+/.env
+/storage/*.json
+/storage/tasks/*.json
+composer.lock
+.DS_Store
+*.log

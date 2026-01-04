@@ -1,0 +1,2 @@
+Testing the translation handler.
+Multiple files will be processed.
